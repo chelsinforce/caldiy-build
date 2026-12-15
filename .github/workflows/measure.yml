@@ -69,15 +69,19 @@ jobs:
           docker compose up -d
       - name: Attendre que tout soit pret
         run: |
+          set +e
           for i in $(seq 1 90); do curl -sf -o /dev/null http://localhost:3000/auth/login && break; sleep 10; done
           curl -s -o /dev/null -w "web /auth/login %{http_code}\n" http://localhost:3000/auth/login
           for i in $(seq 1 30); do curl -s -o /dev/null -w "%{http_code}" http://localhost:5580/health | grep -qE "200|404" && break; sleep 10; done
           curl -s -o /dev/null -w "api /health %{http_code}\n" http://localhost:5580/health
           curl -s -o /dev/null -w "api /v2/docs %{http_code}\n" http://localhost:5580/v2/docs
       - name: Charger quelques pages puis mesurer
+        if: always()
         run: |
+          set +e
+          docker compose ps -a
           for p in /auth/login /auth/setup /signup /apps; do curl -s -o /dev/null -w "$p %{http_code}\n" http://localhost:3000$p; done
           sleep 30
           echo "== Memoire au repos apres chargement (3 releves a 20 s)"
           for i in 1 2 3; do docker stats --no-stream --format "{{.Name}} {{.MemUsage}}"; sleep 20; done
-          docker compose logs --tail 30 api
+          docker compose logs --tail 120 api
