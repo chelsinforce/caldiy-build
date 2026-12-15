@@ -89,4 +89,6 @@ jobs:
           sleep 30
           echo "== Memoire au repos apres chargement (3 releves a 20 s)"
           for i in 1 2 3; do docker stats --no-stream --format "{{.Name}} {{.MemUsage}}"; sleep 20; done
-          docker compose logs --tail 120 api
+          docker compose logs --tail 60 api
+          echo '== WEB LOGS'
+          docker compose logs --no-log-prefix web | grep -viE 'GET /_next' | tail -150
