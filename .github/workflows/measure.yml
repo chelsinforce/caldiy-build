@@ -1,0 +1,83 @@
+name: Mesure memoire Cal.diy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag des images"
+        required: true
+        default: "ae027bb70e694e2d2c44569f398d6cbcee0389b1"
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lancer la pile complete
+        run: |
+          cat > compose.yml <<EOF
+          services:
+            postgres:
+              image: postgres:16-alpine
+              environment: [POSTGRES_USER=calcom, POSTGRES_PASSWORD=pw, POSTGRES_DB=calcom]
+            redis:
+              image: redis:7-alpine
+            web:
+              image: ghcr.io/chelsinforce/caldiy-web:${{ inputs.tag }}
+              depends_on: [postgres, redis]
+              ports: ["3000:3000"]
+              environment:
+                - NEXT_PUBLIC_WEBAPP_URL=http://localhost:3000
+                - NEXTAUTH_URL=http://localhost:3000
+                - NEXTAUTH_SECRET=measure-secret-measure-secret-measure-secret
+                - CALENDSO_ENCRYPTION_KEY=abcdefghijklmnopqrstuvwxyz123456
+                - DATABASE_URL=postgresql://calcom:pw@postgres:5432/calcom
+                - DATABASE_DIRECT_URL=postgresql://calcom:pw@postgres:5432/calcom
+                - REDIS_URL=redis://redis:6379
+                - CALCOM_TELEMETRY_DISABLED=1
+                - NEXT_PUBLIC_LICENSE_CONSENT=agree
+            api:
+              image: ghcr.io/chelsinforce/caldiy-api:${{ inputs.tag }}
+              depends_on: [postgres, redis, web]
+              ports: ["5580:80"]
+              environment:
+                - API_PORT=80
+                - API_URL=http://localhost
+                - WEB_APP_URL=http://localhost:3000
+                - DATABASE_URL=postgresql://calcom:pw@postgres:5432/calcom
+                - DATABASE_READ_URL=postgresql://calcom:pw@postgres:5432/calcom
+                - DATABASE_WRITE_URL=postgresql://calcom:pw@postgres:5432/calcom
+                - DATABASE_DIRECT_URL=postgresql://calcom:pw@postgres:5432/calcom
+                - NEXTAUTH_SECRET=measure-secret-measure-secret-measure-secret
+                - CALENDSO_ENCRYPTION_KEY=abcdefghijklmnopqrstuvwxyz123456
+                - JWT_SECRET=measure-jwt-measure-jwt-measure-jwt
+                - REDIS_URL=redis://redis:6379
+                - API_KEY_PREFIX=cal_
+                - NODE_ENV=production
+                - REWRITE_API_V2_PREFIX=true
+          EOF
+          docker compose up -d
+      - name: Attendre que tout soit pret
+        run: |
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://localhost:3000/auth/login && break; sleep 10; done
+          curl -s -o /dev/null -w "web /auth/login %{http_code}\n" http://localhost:3000/auth/login
+          for i in $(seq 1 30); do curl -s -o /dev/null -w "%{http_code}" http://localhost:5580/health | grep -qE "200|404" && break; sleep 10; done
+          curl -s -o /dev/null -w "api /health %{http_code}\n" http://localhost:5580/health
+          curl -s -o /dev/null -w "api /v2/docs %{http_code}\n" http://localhost:5580/v2/docs
+      - name: Charger quelques pages puis mesurer
+        run: |
+          for p in /auth/login /auth/setup /signup /apps; do curl -s -o /dev/null -w "$p %{http_code}\n" http://localhost:3000$p; done
+          sleep 30
+          echo "== Memoire au repos apres chargement (3 releves a 20 s)"
+          for i in 1 2 3; do docker stats --no-stream --format "{{.Name}} {{.MemUsage}}"; sleep 20; done
+          docker compose logs --tail 30 api
